@@ -1,0 +1,81 @@
+name: Build OpenVision IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPMENT_TEAM: "0000000000"
+      PRODUCT_BUNDLE_IDENTIFIER: com.openvision.testbuild
+      META_APP_ID: "0"
+      CLIENT_TOKEN: "AR|0|placeholder"
+      APP_LINK_URL_SCHEME: openvision
+
+    steps:
+      - name: Download source code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Install Metal Toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Configure application
+        run: |
+          cat > Config.xcconfig <<EOF
+          DEVELOPMENT_TEAM = $DEVELOPMENT_TEAM
+          PRODUCT_BUNDLE_IDENTIFIER = $PRODUCT_BUNDLE_IDENTIFIER
+          META_APP_ID = $META_APP_ID
+          CLIENT_TOKEN = $CLIENT_TOKEN
+          APP_LINK_URL_SCHEME = $APP_LINK_URL_SCHEME
+          EOF
+          cp OpenVision/Config/Config.swift.example OpenVision/Config/Config.swift
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Compile OpenVision
+        run: |
+          xcodebuild \
+            -project OpenVision.xcodeproj \
+            -scheme OpenVision \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= \
+            DEVELOPMENT_TEAM= \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p package/Payload
+          ditto build/Build/Products/Debug-iphoneos/OpenVision.app package/Payload/OpenVision.app
+          cd package
+          zip -qry ../OpenVision-unsigned.ipa Payload
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenVision-unsigned
+          path: OpenVision-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 3
